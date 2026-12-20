@@ -97,6 +97,10 @@ Future<void> appRunner(List<String> args) async {
     stows.locale.waitUntilRead(),
     stows.url.waitUntilRead(),
     stows.allowInsecureConnections.waitUntilRead(),
+    stows.gdriveBridgeUrl.waitUntilRead(),
+    stows.gdriveBridgeToken.waitUntilRead(),
+    stows.gdriveRootFolder.waitUntilRead(),
+    stows.gdriveAutoUpload.waitUntilRead(),
     PencilShader.init(),
     Printing.info().then((info) {
       Editor.canRasterPdf = info.canRaster;

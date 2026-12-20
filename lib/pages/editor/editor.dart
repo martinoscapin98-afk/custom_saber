@@ -168,6 +168,7 @@ class EditorState extends State<Editor> {
   Timer? _gdriveAutoUploadTimer;
   final ValueNotifier<bool> _gdriveUploading = ValueNotifier(false);
   final ValueNotifier<String?> _gdriveLastLink = ValueNotifier(null);
+  var _gdriveUploadPending = false;
   Timer? _watchServerTimer;
 
   // used to prevent accidentally drawing when pinch zooming
@@ -216,6 +217,7 @@ class EditorState extends State<Editor> {
 
   Future _loadCoreInfo(String filePath) async {
     coreInfo = await EditorCoreInfo.loadFromFilePath(filePath);
+    _gdriveLastLink.value = GDriveBridgeService.lastLinks[coreInfo.filePath];
     if (coreInfo.readOnly) {
       log.info('Loaded file as read-only: ${coreInfo.readOnlyReason}');
     }
@@ -1454,7 +1456,16 @@ class EditorState extends State<Editor> {
     BuildContext context, {
     bool silent = false,
   }) async {
-    if (_gdriveUploading.value) return;
+    if (_gdriveUploading.value) {
+      _gdriveUploadPending = true;
+      return;
+    }
+    await GDriveBridgeService.ensurePrefsLoaded();
+    if (!mounted) return;
+    if (_gdriveUploading.value) {
+      _gdriveUploadPending = true;
+      return;
+    }
     if (!GDriveBridgeService.isConfigured) {
       if (!silent && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1470,7 +1481,7 @@ class EditorState extends State<Editor> {
 
     _gdriveUploading.value = true;
     try {
-      final pdf = await EditorExporter.generatePdf(coreInfo, context);
+      final pdf = await EditorExporter.generatePdf(coreInfo);
       final bytes = await pdf.save();
       final result = await GDriveBridgeService.uploadPdf(
         noteFilePath: coreInfo.filePath,
@@ -1522,6 +1533,10 @@ class EditorState extends State<Editor> {
       }
     } finally {
       if (mounted) _gdriveUploading.value = false;
+      if (_gdriveUploadPending && mounted) {
+        _gdriveUploadPending = false;
+        unawaited(uploadToGDrive(this.context, silent: true));
+      }
     }
   }
 
@@ -2272,12 +2287,19 @@ class EditorState extends State<Editor> {
 
   @override
   void dispose() {
-    unawaited(_cleanUpAsync());
+    final shouldFlushGDrive =
+        stows.gdriveAutoUpload.value &&
+        GDriveBridgeService.isConfigured &&
+        ((_gdriveAutoUploadTimer?.isActive ?? false) ||
+            _gdriveUploadPending ||
+            savingState.value != SavingState.saved);
+    unawaited(_cleanUpAsync(flushGDrive: shouldFlushGDrive));
 
     DynamicMaterialApp.removeFullscreenListener(_setState);
 
     _delayedSaveTimer?.cancel();
     _gdriveAutoUploadTimer?.cancel();
+    _gdriveUploadPending = false;
     _gdriveUploading.dispose();
     _gdriveLastLink.dispose();
     _watchServerTimer?.cancel();
@@ -2295,7 +2317,9 @@ class EditorState extends State<Editor> {
     super.dispose();
   }
 
-  Future<void> _cleanUpAsync() async {
+  Future<void> _cleanUpAsync({required bool flushGDrive}) async {
+    Uint8List? pdfBytesToUpload;
+    String? notePathToUpload;
     try {
       if (_renameTimer?.isActive ?? false) {
         _renameTimer!.cancel();
@@ -2303,8 +2327,25 @@ class EditorState extends State<Editor> {
         filenameTextEditingController.dispose();
       }
       await saveToFile();
+      if (flushGDrive && coreInfo.filePath.isNotEmpty) {
+        try {
+          final pdf = await EditorExporter.generatePdf(coreInfo);
+          pdfBytesToUpload = await pdf.save();
+          notePathToUpload = coreInfo.filePath;
+        } catch (e, st) {
+          log.warning('Google Drive exit PDF generation failed: $e', e, st);
+        }
+      }
     } finally {
       coreInfo.dispose();
+    }
+    if (pdfBytesToUpload != null && notePathToUpload != null) {
+      unawaited(
+        GDriveBridgeService.uploadPdf(
+          noteFilePath: notePathToUpload,
+          pdfBytes: pdfBytesToUpload,
+        ),
+      );
     }
   }
 }

@@ -70,9 +70,13 @@ class const GDriveSettingsCard({super.key}) extends HookWidget {
                           ? null
                           : () async {
                               testing.value = true;
-                              final res =
-                                  await GDriveBridgeService.testConnection();
-                              testing.value = false;
+                              final GDriveResult res;
+                              try {
+                                res =
+                                    await GDriveBridgeService.testConnection();
+                              } finally {
+                                if (context.mounted) testing.value = false;
+                              }
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
