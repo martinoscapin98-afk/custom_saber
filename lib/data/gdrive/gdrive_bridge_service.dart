@@ -56,7 +56,15 @@ abstract class GDriveBridgeService {
         .toString();
   }
 
+  static Future<void> ensurePrefsLoaded() => Future.wait([
+    stows.gdriveBridgeUrl.waitUntilRead(),
+    stows.gdriveBridgeToken.waitUntilRead(),
+    stows.gdriveRootFolder.waitUntilRead(),
+    stows.gdriveAutoUpload.waitUntilRead(),
+  ]);
+
   static Future<GDriveResult> testConnection() async {
+    await ensurePrefsLoaded();
     if (!isConfigured) {
       return const GDriveResult(
         ok: false,
@@ -79,6 +87,7 @@ abstract class GDriveBridgeService {
     required String noteFilePath,
     required Uint8List pdfBytes,
   }) async {
+    await ensurePrefsLoaded();
     if (!isConfigured) {
       return const GDriveResult(
         ok: false,
@@ -148,12 +157,14 @@ abstract class GDriveBridgeService {
           .timeout(const Duration(seconds: 60));
       var response = await http.Response.fromStream(streamed);
 
+      var currentUri = uri;
       var redirects = 0;
       while (const {301, 302, 303, 307, 308}.contains(response.statusCode) &&
           redirects < 5) {
         final location = response.headers['location'];
         if (location == null || location.isEmpty) break;
-        final nextUri = uri.resolve(location);
+        final nextUri = currentUri.resolve(location);
+        currentUri = nextUri;
         response = await client
             .get(nextUri)
             .timeout(const Duration(seconds: 60));

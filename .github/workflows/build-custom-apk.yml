@@ -7,7 +7,7 @@ on:
       - main
     paths-ignore:
       - "**.md"
-      - "saber_gdrive_bridge/**"
+      - "gdrive_bridge/**"
 
 jobs:
   build-apk:
